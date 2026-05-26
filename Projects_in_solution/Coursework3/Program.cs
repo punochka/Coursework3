@@ -105,10 +105,7 @@ namespace Coursework
                 SecurityLogs("REGISTER", username, $"Новая регистрация с ролью: {roleName}");
                 return true;
             }
-            catch
-            {
-                return false;
-            }
+            catch{return false;}
         }
 
         public static bool UserExists(string username)
@@ -132,10 +129,7 @@ namespace Coursework
                 int rowsAffected = ExecuteNonQuery(query, parameters);
                 return rowsAffected > 0;
             }
-            catch
-            {
-                return false;
-            }
+            catch{return false;}
         }
 
         public static int GetUserRole(int userId)
