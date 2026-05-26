@@ -1,8 +1,16 @@
 ﻿using System.Diagnostics;
+using System.IO.Compression;
+using System.Text.Json;
+using System.Threading.Tasks;
 namespace Launcher
 {
     public class Program
     {
+        private static readonly string GITHUB_REPO = "punochka/Coursework3";
+        private static readonly string GITHUB_API_URL = $"https://api.github.com/repos/{GITHUB_REPO}/releases/latest";
+        private static readonly string CURRENT_VERSION = "1.0.0";
+        private static readonly string DESKTOP_PATH = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        private static readonly string UPDATE_FOLDER = Path.Combine(DESKTOP_PATH, "Coursework3_Update");
         static void Main(string[] args)
         {
             while (true)
@@ -10,6 +18,7 @@ namespace Launcher
                 Console.WriteLine("=== Лаунчер системы заметок ===");
                 Console.WriteLine("1 - Запуск основной программы");
                 Console.WriteLine("2 - Запуск агента сбора статистики");
+                Console.WriteLine("3 - Обновление приложения");
                 Console.WriteLine("0 - Выход");
                 Console.Write("\nВаш выбор: ");
                 string choice = Console.ReadLine();
@@ -20,6 +29,9 @@ namespace Launcher
                         return;
                     case "2":
                         StartAgent();
+                        break;
+                    case "3":
+                        Task.Run(async () => await CheckForUpdatesAsync(true)).GetAwaiter().GetResult();
                         break;
                     case "0":
                         Console.WriteLine("Выход из лаунчера...");
@@ -96,45 +108,224 @@ namespace Launcher
             }
         }
 
-        //public static bool CheckForUpdates()
-        //{
-        //    Console.WriteLine("Подключение к серверу обновлений...");
-        //    Thread.Sleep(1000);
-        //    return true;
-        //}
+        public static async Task CheckForUpdatesAsync(bool showNoUpdateMessage = false)
+        {
+            try
+            {
+                Console.WriteLine("\n=== Проверка обновлений ===");
+                Console.WriteLine($"Текущая версия: {CURRENT_VERSION}");
+                Console.WriteLine("Подключение к GitHub API...");
 
-        //public static void CheckAndDownloadUpdate()
-        //{
-        //    Console.WriteLine("\n=== ПРОВЕРКА ОБНОВЛЕНИЙ ===");
+                using (var client = new HttpClient())
+                {
+                    // GitHub API требует User-Agent
+                    client.DefaultRequestHeaders.Add("User-Agent", "Coursework-Launcher");
 
-        //    bool hasUpdate = CheckForUpdates();
+                    // Получаем информацию о последнем релизе
+                    HttpResponseMessage response = await client.GetAsync(GITHUB_API_URL);
 
-        //    if (hasUpdate)
-        //    {
-        //        Console.WriteLine("Доступно новое обновление!");
-        //        Console.Write("Загрузить обновление? (y/n): ");
-        //        string answer = Console.ReadLine()?.Trim().ToLower();
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+                        {
+                            Console.WriteLine("Релизов на GitHub пока нет. Создайте первый релиз.");
+                        }
+                        else
+                        {
+                            Console.WriteLine($"Ошибка подключения к GitHub: {response.StatusCode}");
+                            Console.WriteLine("Проверьте подключение к интернету.");
+                        }
+                        return;
+                    }
 
-        //        if (answer == "y")
-        //        {
-        //            Console.WriteLine("\n[Функция в разработке] Скачивание обновления будет доступно в следующей версии.");
-        //            Console.WriteLine("Нажмите любую клавишу для продолжения...");
-        //            Console.ReadKey();
-        //        }
-        //        else
-        //        {
-        //            Console.WriteLine("\nЗагрузка обновления отменена.");
-        //            Console.WriteLine("Нажмите любую клавишу для возврата в меню...");
-        //            Console.ReadKey();
-        //        }
-        //    }
-        //    else
-        //    {
-        //        Console.WriteLine("\nОбновлений не найдено.");
-        //        Console.WriteLine("Нажмите любую клавишу для возврата в меню...");
-        //        Console.ReadKey();
-        //    }
-        //    Console.Clear();
-        //}
+                    string json = await response.Content.ReadAsStringAsync();
+                    var release = JsonSerializer.Deserialize<GitHubRelease>(json);
+
+                    if (release == null || string.IsNullOrEmpty(release.tag_name))
+                    {
+                        Console.WriteLine("Не удалось получить информацию о релизах");
+                        return;
+                    }
+
+                    Console.WriteLine($"Последняя версия на GitHub: {release.tag_name}");
+
+                    // Сравниваем версии (убираем 'v' из тега)
+                    string latestVersion = release.tag_name.TrimStart('v');
+                    int comparisonResult = CompareVersions(CURRENT_VERSION, latestVersion);
+
+                    if (comparisonResult < 0) // Текущая версия меньше
+                    {
+                        Console.WriteLine($"\n*** ДОСТУПНО ОБНОВЛЕНИЕ! ***");
+                        Console.WriteLine($"Текущая: {CURRENT_VERSION} -> Новая: {latestVersion}");
+
+                        if (!string.IsNullOrEmpty(release.body))
+                        {
+                            Console.WriteLine($"\nЧто нового:\n{release.body}");
+                        }
+
+                        Console.Write($"\nУстановить обновление? (y/n): ");
+                        string answer = Console.ReadLine()?.Trim().ToLower();
+
+                        if (answer == "y" || answer == "yes")
+                        {
+                            await DownloadAndInstallUpdate(release);
+                        }
+                        else
+                        {
+                            Console.WriteLine("\nОбновление отменено.");
+                        }
+                    }
+                    else if (comparisonResult == 0)
+                    {
+                        if (showNoUpdateMessage)
+                            Console.WriteLine($"\n✅ Установлена актуальная версия {CURRENT_VERSION}");
+                        else
+                            Console.WriteLine("Программа актуальна");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"\nУ вас более новая версия ({CURRENT_VERSION}), чем на GitHub ({latestVersion})");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"\nОшибка при проверке обновлений: {ex.Message}");
+                Console.WriteLine("Проверьте подключение к интернету.");
+            }
+
+            Console.WriteLine("\nНажмите любую клавишу для продолжения...");
+            Console.ReadKey();
+            Console.Clear();
+        }
+
+        // Скачивание и установка обновления
+        public static async Task DownloadAndInstallUpdate(GitHubRelease release)
+        {
+            try
+            {
+                Console.WriteLine("\n=== УСТАНОВКА ОБНОВЛЕНИЯ ===");
+
+                // Находим ZIP-архив в активах релиза
+                var asset = release.assets.Find(a => a.name.EndsWith(".zip") || a.name.EndsWith(".exe"));
+
+                if (asset == null)
+                {
+                    Console.WriteLine("⚠️ Ошибка: В релизе не найден файл для скачивания (.zip или .exe)");
+                    Console.WriteLine("Убедитесь, что вы прикрепили файлы при создании релиза на GitHub");
+                    return;
+                }
+
+                Console.WriteLine($"Скачивание обновления: {asset.name}");
+                Console.WriteLine($"Размер: {asset.size / 1024} KB");
+
+                // Создаем папку для обновления
+                if (Directory.Exists(UPDATE_FOLDER))
+                    Directory.Delete(UPDATE_FOLDER, true);
+                Directory.CreateDirectory(UPDATE_FOLDER);
+
+                string downloadPath = Path.Combine(UPDATE_FOLDER, asset.name);
+
+                // Скачиваем файл
+                using (var client = new HttpClient())
+                {
+                    client.DefaultRequestHeaders.Add("User-Agent", "Coursework-Launcher");
+
+                    using (var response = await client.GetAsync(asset.browser_download_url, HttpCompletionOption.ResponseHeadersRead))
+                    using (var fs = new FileStream(downloadPath, FileMode.Create))
+                    {
+                        await response.Content.CopyToAsync(fs);
+                    }
+                }
+
+                Console.WriteLine("✅ Файл успешно скачан!");
+
+                // Если это ZIP-архив - распаковываем
+                if (asset.name.EndsWith(".zip"))
+                {
+                    Console.WriteLine("Распаковка архива...");
+                    ZipFile.ExtractToDirectory(downloadPath, UPDATE_FOLDER, true);
+                    Console.WriteLine("✅ Архив распакован!");
+
+                    // Ищем основной исполняемый файл
+                    var exeFiles = Directory.GetFiles(UPDATE_FOLDER, "*.exe", SearchOption.AllDirectories);
+                    var mainExe = exeFiles.FirstOrDefault(f =>
+                        Path.GetFileName(f).Equals("Coursework.exe", StringComparison.OrdinalIgnoreCase));
+
+                    if (mainExe != null)
+                    {
+                        Console.WriteLine($"\n✅ Обновление установлено в папку: {UPDATE_FOLDER}");
+                        Console.WriteLine("Хотите запустить новую версию сейчас? (y/n): ");
+                        string run = Console.ReadLine()?.Trim().ToLower();
+
+                        if (run == "y")
+                        {
+                            Process.Start(mainExe);
+                            Environment.Exit(0);
+                        }
+                    }
+                    else
+                    {
+                        Console.WriteLine($"\n✅ Обновление распаковано. Найдите файлы в: {UPDATE_FOLDER}");
+                    }
+                }
+                else if (asset.name.EndsWith(".exe"))
+                {
+                    Console.WriteLine($"\n✅ Обновление сохранено в: {downloadPath}");
+                    Console.WriteLine("Хотите запустить новую версию сейчас? (y/n): ");
+                    string run = Console.ReadLine()?.Trim().ToLower();
+
+                    if (run == "y")
+                    {
+                        Process.Start(downloadPath);
+                        Environment.Exit(0);
+                    }
+                }
+
+                Console.WriteLine($"\n✅ Обновление успешно установлено!");
+                Console.WriteLine($"Файлы сохранены в: {UPDATE_FOLDER}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"\n❌ Ошибка при установке обновления: {ex.Message}");
+            }
+        }
+
+        // Сравнение версий (1.0.0 > 1.0.0, 1.0.1 > 1.0.0)
+        private static int CompareVersions(string version1, string version2)
+        {
+            var v1Parts = version1.Split('.');
+            var v2Parts = version2.Split('.');
+
+            int maxLength = Math.Max(v1Parts.Length, v2Parts.Length);
+
+            for (int i = 0; i < maxLength; i++)
+            {
+                int v1Num = (i < v1Parts.Length && int.TryParse(v1Parts[i], out int n1)) ? n1 : 0;
+                int v2Num = (i < v2Parts.Length && int.TryParse(v2Parts[i], out int n2)) ? n2 : 0;
+
+                if (v1Num != v2Num)
+                    return v1Num.CompareTo(v2Num);
+            }
+
+            return 0;
+        }
+    }
+
+    // Классы для десериализации ответа GitHub API
+    public class GitHubRelease
+    {
+        public string tag_name { get; set; }
+        public string name { get; set; }
+        public string body { get; set; }
+        public bool prerelease { get; set; }
+        public List<GitHubAsset> assets { get; set; } = new List<GitHubAsset>();
+    }
+
+    public class GitHubAsset
+    {
+        public string name { get; set; } = "";
+        public long size { get; set; }
+        public string browser_download_url { get; set; } = "";
     }
 }
