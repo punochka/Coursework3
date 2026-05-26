@@ -8,4 +8,8 @@
     <BaseOutputPath>F:\6 семестр\Тестирование и отладка ПО\Coursework3\Build3</BaseOutputPath>
   </PropertyGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="10.0.2" />
+  </ItemGroup>
+
 </Project>
